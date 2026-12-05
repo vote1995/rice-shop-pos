@@ -736,7 +736,7 @@ function RefundForm({
         </label>
       ) : null}
       {payment.method === 'promptpay' ? (
-        <p className="muted small">บิลที่จ่ายผ่าน Beam ให้คืนเงินใน Beam dashboard ก่อน แล้วค่อยบันทึกที่นี่</p>
+        <p className="muted small">บิลที่จ่ายด้วย QR ให้โอนคืนลูกค้าเองจากบัญชีร้าน แล้วค่อยบันทึกที่นี่</p>
       ) : null}
       <div className="row">
         <button
