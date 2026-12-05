@@ -9,7 +9,7 @@
 //! - `POST /orders/{id}/items`   the customer orders more (3.13)
 //! - `POST /orders/{id}/serve`   plate is up (3.14)
 //! - `POST /orders/{id}/cancel`  void an unpaid bill, with a reason (3.15)
-//! - `POST /orders/{id}/pay`     close the bill: cash / QR PromptPay (Beam mock) / the delivery app (3.23, 3.24, 4.2)
+//! - `POST /orders/{id}/pay`     close the bill: cash / PromptPay static QR (staff-confirmed) / the delivery app (3.23, 3.24, 4.2)
 //! - `GET  /staff/meals`         staff meals taken today vs the daily limit ([`staff_meals_today`])
 //!
 //! The client never sends prices: every line is priced server-side by

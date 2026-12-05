@@ -6,18 +6,13 @@
 //! jobs — and inside `run` each check is isolated from the next the same way
 //! (a check that itself errors is logged and the loop moves on).
 //!
-//! Three checks per tick, each answered `(ok, detail)` where `detail` is a
+//! Two checks per tick, each answered `(ok, detail)` where `detail` is a
 //! short, secret-free string (no ids, no tokens, no error text):
 //!
-//! - `d1`         — `SELECT 1` through the D1 binding,
-//! - `r2`         — `MEDIA.head("app/manifest.json")`; a MISSING object is
-//!                  fine (the update flow uploads it, tests may not have), so
-//!                  only a binding/IO error fails the check,
-//! - `stuck_beam` — payments rows with `status='pending' AND beam_charge_id
-//!                  IS NOT NULL` older than [`STUCK_AFTER_MS`] (15 min): a
-//!                  Beam charge that never resolved, i.e. the customer may
-//!                  have paid while our bill is still open. `detail` is the
-//!                  COUNT only.
+//! - `d1` — `SELECT 1` through the D1 binding,
+//! - `r2` — `MEDIA.head("app/manifest.json")`; a MISSING object is
+//!          fine (the update flow uploads it, tests may not have), so
+//!          only a binding/IO error fails the check.
 //!
 //! Every tick also upserts the `cron_heartbeat` row (status ok,
 //! updated_at=now), which `GET /api/health/deep` reads back: `cron=false`
@@ -60,37 +55,20 @@ use crate::util::{int, now_ms, opt_int, txt};
 /// Check names (rows in `monitor_state`) and the special heartbeat row.
 pub const CHECK_D1: &str = "d1";
 pub const CHECK_R2: &str = "r2";
-pub const CHECK_STUCK_BEAM: &str = "stuck_beam";
 pub const HEARTBEAT: &str = "cron_heartbeat";
 
-const CHECKS: [&str; 3] = [CHECK_D1, CHECK_R2, CHECK_STUCK_BEAM];
+const CHECKS: [&str; 2] = [CHECK_D1, CHECK_R2];
 
-/// A payment is "stuck" when it was created strictly longer ago than this:
-/// a pending Beam charge older than 15 minutes means Beam took (or thinks it
-/// took) the money and never resolved our bill.
-pub const STUCK_AFTER_MS: i64 = 15 * 60_000;
 /// While a check keeps failing, remind every 30 minutes (measured from the
 /// last message actually sent, so an alert just sent resets the clock).
 pub const REMINDER_EVERY_MS: i64 = 30 * 60_000;
 /// Consecutive failing runs required before the first alert (2 = one blip is
 /// tolerated, the second failing run in a row alerts).
 pub const FAILS_BEFORE_ALERT: i64 = 2;
-/// `stuck_beam` (the only check that scans a table) runs on every Nth minute
-/// of the cron — d1 and r2 stay per-minute (one trivial call each).
-pub const STUCK_EVERY_MIN: i64 = 5;
-
-/// Is `check` due on this tick? Pure, so the cadence is unit-tested.
-pub fn check_due(check: &str, now_ms: i64) -> bool {
-    check != CHECK_STUCK_BEAM || (now_ms / 60_000) % STUCK_EVERY_MIN == 0
-}
 
 /// `/api/health/deep` reports cron=false once the heartbeat is older than
 /// 5 minutes (the cron fires every minute; a few missed ticks are noise).
 pub const CRON_STALE_MS: i64 = 5 * 60_000;
-
-/// The Thai hint appended to every `stuck_beam` message: what the shop should
-/// DO while Beam is unreachable — take cash/transfer instead.
-pub const STUCK_HINT: &str = "Beam อาจมีปัญหา — แจ้งร้านให้รับเงินสด/โอน";
 
 /// `status` column values (migration 0014 CHECK constraint).
 pub const STATUS_OK: &str = "ok";
@@ -102,13 +80,6 @@ pub type CheckResult = (bool, String);
 /// The R2 object whose head proves the bucket binding answers. The object
 /// itself may be absent (that is NOT a failure) — any key would do.
 const R2_PROBE_KEY: &str = "app/manifest.json";
-
-/// The stuck-payment query, kept as a constant so a test can pin its guards
-/// (same pattern as `PAID_COUNTER_MEMBER` in loyalty.rs): strictly older than
-/// the cutoff (`created_at < ?1`), pending, and a Beam charge.
-const STUCK_SQL: &str = "SELECT COUNT(*) AS n FROM payments p JOIN orders o ON o.id = p.order_id
-     WHERE p.status = 'pending' AND p.beam_charge_id IS NOT NULL AND p.created_at < ?1
-       AND o.status IN ('preparing', 'served')";
 
 // ---------------------------------------------------------------------------
 // Pure rules (unit-tested on the host, no D1 / worker types)
@@ -223,11 +194,6 @@ pub fn needs_write(prev: Option<&State>, next: &State) -> bool {
     }
 }
 
-/// Cutoff for [`STUCK_SQL`]: bills created strictly before this are stuck.
-pub fn stuck_cutoff(now_ms: i64) -> i64 {
-    now_ms - STUCK_AFTER_MS
-}
-
 /// Is a `cron_heartbeat.updated_at` still fresh? Missing (`None`) or older
 /// than [`CRON_STALE_MS`] means the cron is not running.
 pub fn cron_alive(last_beat: Option<i64>, now_ms: i64) -> bool {
@@ -243,25 +209,14 @@ pub fn outage_minutes(since: i64, now_ms: i64) -> i64 {
     (now_ms - since).max(0) / 60_000
 }
 
-/// "🔴 rice-pos: <check> failing — <detail>", plus the cash/transfer hint
-/// when it is the stuck-Beam check.
+/// "🔴 rice-pos: <check> failing — <detail>".
 pub fn alert_failing_text(check: &str, detail: &str) -> String {
-    let mut text = format!("🔴 rice-pos: {check} failing — {detail}");
-    if check == CHECK_STUCK_BEAM {
-        text.push('\n');
-        text.push_str(STUCK_HINT);
-    }
-    text
+    format!("🔴 rice-pos: {check} failing — {detail}")
 }
 
 /// "⏰ rice-pos: still failing (<minutes> min): <check> — <detail>".
 pub fn reminder_text(check: &str, detail: &str, minutes: i64) -> String {
-    let mut text = format!("⏰ rice-pos: still failing ({minutes} min): {check} — {detail}");
-    if check == CHECK_STUCK_BEAM {
-        text.push('\n');
-        text.push_str(STUCK_HINT);
-    }
-    text
+    format!("⏰ rice-pos: still failing ({minutes} min): {check} — {detail}")
 }
 
 /// "🟢 rice-pos: <check> recovered".
@@ -316,24 +271,6 @@ async fn r2_probe(env: &Env) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// How many payments are stuck (pending Beam charge, older than the cutoff)?
-/// The detail is the COUNT only; a query error fails the check as "unknown".
-pub async fn check_stuck_beam(env: &Env, now: i64) -> CheckResult {
-    match stuck_count(env, stuck_cutoff(now)).await {
-        Ok(n) => (n <= 0, n.to_string()),
-        Err(_) => (false, "unknown".to_owned()),
-    }
-}
-
-async fn stuck_count(env: &Env, cutoff: i64) -> Result<i64, ApiError> {
-    db::db(env)?
-        .prepare(STUCK_SQL)
-        .bind(&[int(cutoff)])?
-        .first::<i64>(Some("n"))
-        .await?
-        .ok_or_else(|| ApiError::Internal("COUNT returned no row".into()))
-}
-
 /// Is the cron heartbeat fresh? Used by `GET /api/health/deep`.
 pub async fn heartbeat_alive(env: &Env) -> bool {
     cron_alive(heartbeat_at(env).await.ok().flatten(), now_ms())
@@ -371,10 +308,7 @@ pub async fn run(env: &Env) -> Result<(), ApiError> {
 
 /// Probe one check, decide + send the alert, persist the state.
 async fn run_check(env: &Env, check: &str, now: i64) -> Result<(), ApiError> {
-    if !check_due(check, now) {
-        return Ok(());
-    }
-    let (ok, detail) = probe(env, check, now).await;
+    let (ok, detail) = probe(env, check).await;
     let prev = load_state(env, check).await?;
     let action = decide(prev.as_ref(), ok, now);
     if action != Action::None {
@@ -392,11 +326,10 @@ async fn run_check(env: &Env, check: &str, now: i64) -> Result<(), ApiError> {
     Ok(())
 }
 
-async fn probe(env: &Env, check: &str, now: i64) -> CheckResult {
+async fn probe(env: &Env, check: &str) -> CheckResult {
     match check {
         CHECK_D1 => check_d1(env).await,
         CHECK_R2 => check_r2(env).await,
-        CHECK_STUCK_BEAM => check_stuck_beam(env, now).await,
         _ => (false, "unknown check".to_owned()),
     }
 }
@@ -605,7 +538,6 @@ mod tests {
     fn constants_are_the_documented_windows() {
         assert_eq!(FAILS_BEFORE_ALERT, 2);
         assert_eq!(REMINDER_EVERY_MS, 30 * MIN);
-        assert_eq!(STUCK_AFTER_MS, 15 * MIN);
         assert_eq!(CRON_STALE_MS, 5 * MIN);
     }
 
@@ -703,33 +635,6 @@ mod tests {
     }
 
     #[test]
-    fn stuck_cutoff_is_fifteen_minutes_back() {
-        assert_eq!(stuck_cutoff(T0), T0 - 15 * MIN);
-        // The SQL pins the three guards: pending, a Beam charge, and STRICTLY
-        // older than the bound cutoff (`<`, so exactly 15:00 old is not stuck).
-        for needle in [
-            "status = 'pending'",
-            "beam_charge_id IS NOT NULL",
-            "created_at < ?1",
-            "o.status IN ('preparing', 'served')",
-            "o.status IN ('preparing', 'served')",
-        ] {
-            assert!(STUCK_SQL.contains(needle), "lost guard {needle}");
-        }
-    }
-
-    #[test]
-    fn only_stuck_beam_is_throttled_to_every_fifth_minute() {
-        let on = 5 * 60_000 * 1000; // minute 5000 -> divisible by 5
-        assert!(check_due(CHECK_STUCK_BEAM, on));
-        assert!(!check_due(CHECK_STUCK_BEAM, on + 60_000));
-        assert!(!check_due(CHECK_STUCK_BEAM, on + 4 * 60_000));
-        assert!(check_due(CHECK_STUCK_BEAM, on + 5 * 60_000));
-        assert!(check_due(CHECK_D1, on + 60_000));
-        assert!(check_due(CHECK_R2, on + 60_000));
-    }
-
-    #[test]
     fn steady_ok_is_not_written_but_changes_are() {
         let ok = State { status: STATUS_OK.into(), fail_count: 0, since: T0, last_alert_at: None };
         let failing = State { status: STATUS_FAILING.into(), fail_count: 1, since: T0, last_alert_at: None };
@@ -775,28 +680,11 @@ mod tests {
     }
 
     #[test]
-    fn stuck_beam_messages_carry_the_cash_transfer_hint() {
-        let text = alert_failing_text(CHECK_STUCK_BEAM, "3");
-        assert!(text.starts_with("🔴 rice-pos: stuck_beam failing — 3\n"));
-        assert!(text.contains(STUCK_HINT));
-        assert!(reminder_text(CHECK_STUCK_BEAM, "2", 30).contains(STUCK_HINT));
-        // Other checks never carry the Beam hint.
-        assert!(!alert_failing_text(CHECK_D1, "unavailable").contains("Beam"));
-        assert!(!alert_failing_text(CHECK_R2, "io error").contains("Beam"));
-        // Recovery is a plain one-liner, hint included nowhere.
-        assert_eq!(
-            recovered_text(CHECK_STUCK_BEAM),
-            "🟢 rice-pos: stuck_beam recovered"
-        );
-    }
-
-    #[test]
     fn messages_never_contain_secrets_or_urls() {
         for text in [
             alert_failing_text(CHECK_D1, "unavailable"),
-            alert_failing_text(CHECK_STUCK_BEAM, "7"),
-            reminder_text(CHECK_STUCK_BEAM, "7", 120),
-            recovered_text(CHECK_STUCK_BEAM),
+            reminder_text(CHECK_D1, "unavailable", 120),
+            recovered_text(CHECK_R2),
         ] {
             assert!(!text.contains("discord.com"), "{text}");
             assert!(!text.to_ascii_lowercase().contains("webhooks"), "{text}");

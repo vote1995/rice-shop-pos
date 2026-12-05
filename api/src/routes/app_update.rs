@@ -19,7 +19,7 @@
 //!
 //! The minimum-version gate (see [`gate_check`]) runs in the `fetch`
 //! entrypoint for every `/api/*` request except the update endpoints
-//! themselves, health, the Beam webhook, owner routes and slip-agent routes.
+//! themselves, health, owner routes and slip-agent routes.
 //!
 //! Everything decidable from inputs — signature verification, the gate
 //! decision, manifest parsing, cache freshness — lives in pure functions so
@@ -255,7 +255,7 @@ pub fn gate(client: Option<i64>, manifest: Option<&Manifest>) -> Gate {
 
 /// Does the gate apply to this path? Only `/api/*`, minus the endpoints that
 /// must stay reachable from any version: the update flow itself (`/api/app/*`),
-/// health probes, the Beam webhook, the owner console and slip-agent routes.
+/// health probes, the owner console and slip-agent routes.
 pub fn gate_applies(path: &str) -> bool {
     match path.strip_prefix("/api/") {
         Some(rest) => !gate_exempt(rest),
@@ -271,7 +271,6 @@ fn gate_exempt(rest: &str) -> bool {
         // health probes must never be gated (exact names, not a prefix match).
         || under("health")
         || rest == "healthz"
-        || rest == "beam/webhook"
 }
 
 /// The 426 body (pure, so tests can assert the exact JSON).
@@ -727,7 +726,6 @@ mod tests {
             "/api/device/register",
             "/api/auth/pin",
             "/api/media/x/y",
-            "/api/payments/recent",
             "/api/anything-else",
         ] {
             assert!(gate_applies(gated), "{gated}");
@@ -740,8 +738,6 @@ mod tests {
             // probes
             "/api/health",
             "/api/healthz",
-            // server-to-server
-            "/api/beam/webhook",
             // owner console (Cloudflare Access)
             "/api/owner",
             "/api/owner/me",

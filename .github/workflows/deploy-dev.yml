@@ -6,8 +6,8 @@
 #
 # Required secrets (same ones production uses): CLOUDFLARE_API_TOKEN
 # (Workers Scripts:Edit, D1:Edit, Workers Routes:Edit, Zone:Read),
-# CLOUDFLARE_ACCOUNT_ID. Worker secrets for dev (PIN_PEPPER, SLIP_AGENT_TOKEN,
-# BEAM_* test keys) are set once with `wrangler secret put <NAME> --env dev`.
+# CLOUDFLARE_ACCOUNT_ID. Worker secrets for dev (PIN_PEPPER, SLIP_AGENT_TOKEN)
+# are set once with `wrangler secret put <NAME> --env dev`.
 name: deploy-dev
 
 on:
