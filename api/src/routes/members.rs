@@ -289,8 +289,11 @@ async fn order_subtotal(env: &Env, order_id: &str) -> Result<i64, ApiError> {
         .unwrap_or(0))
 }
 
-/// Does a PromptPay QR await payment on this bill? Once it does, the member
-/// and the points on the bill are frozen (the QR is for one exact amount).
+/// Is a legacy Beam-era PromptPay QR still pending on this bill? Only rows
+/// created by the removed Beam gateway ever sit in 'pending' (the static QR
+/// path settles immediately, migration 0017 closed the leftovers), but while
+/// one does the member and the points on the bill stay frozen — the QR was
+/// for one exact amount.
 async fn has_pending_qr(env: &Env, order_id: &str) -> Result<bool, ApiError> {
     Ok(db::db(env)?
         .prepare(
@@ -432,7 +435,8 @@ pub async fn lookup(
 /// `PUT /api/orders/{id}/member`: attach a member to an open counter bill and
 /// reserve `points` of their balance on it, or detach (`customer_id` null,
 /// `points` 0). The bill must belong to the session shop, be a real counter
-/// bill that is still open, and have no PromptPay QR pending on it; the
+/// bill that is still open, and have no legacy Beam-era PromptPay QR still
+/// pending on it; the
 /// points must satisfy the redemption rules ([`loyalty::valid_redeem`])
 /// against the member's available points and the bill's subtotal. The whole
 /// change is ONE guarded UPDATE (still open, this shop), so a bill that was
@@ -469,8 +473,8 @@ pub async fn set_member(
         return Err(ApiError::coded(
             StatusCode::CONFLICT,
             "qr_pending",
-            "a PromptPay QR is pending on this bill — let it finish or expire \
-             before changing the member",
+            "a legacy PromptPay QR is still pending on this bill — let it \
+             expire before changing the member",
         ));
     }
 
@@ -539,7 +543,7 @@ pub async fn set_member(
             return Err(ApiError::coded(
                 StatusCode::CONFLICT,
                 "qr_pending",
-                "a PromptPay QR is pending on this bill — let it finish or expire                  before changing the member",
+                "a legacy PromptPay QR is still pending on this bill — let it expire before changing the member",
             ));
         }
         return Err(transition_refused(env, &shop_id, &order_id).await);

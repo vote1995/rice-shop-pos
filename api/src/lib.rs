@@ -18,7 +18,6 @@ use tower_service::Service;
 use worker::*;
 
 mod auth;
-mod beam;
 mod cors;
 mod db;
 mod error;
@@ -30,6 +29,7 @@ mod pricing;
 mod slips;
 mod routes;
 mod stock;
+mod thaiqr;
 mod util;
 
 /// Shared handler state. `Env` is cheap to clone (a handle to the Workers
@@ -82,14 +82,6 @@ pub fn router(env: Env) -> Router {
         .route("/orders/{id}/unserve", post(routes::orders::unserve))
         .route("/orders/{id}/cancel", post(routes::orders::cancel))
         .route("/orders/{id}/pay", post(routes::orders::pay))
-        .route("/orders/{id}/promptpay", post(routes::promptpay::create))
-        .route(
-            "/orders/{id}/promptpay/{payment_id}",
-            get(routes::promptpay::status),
-        )
-        // Beam -> us: authenticated by X-Beam-Signature, no session.
-        .route("/beam/webhook", post(routes::promptpay::webhook))
-        .route("/payments/recent", get(routes::promptpay::recent))
         // Staff stock counting (blind, FEATURES 3.40): the sheet never shows
         // the system's estimate, so the counter has to look at the shelf.
         .route("/stock/count-sheet", get(routes::stock_count::count_sheet))
@@ -123,6 +115,12 @@ pub fn router(env: Env) -> Router {
         .route(
             "/owner/shops",
             get(routes::owner::shops::list).post(routes::owner::shops::create),
+        )
+        // The shop's static Thai QR (migration 0016): set or clear the one
+        // payload the POS renders for PromptPay-by-hand payments.
+        .route(
+            "/owner/shops/{shop_id}/pay-qr",
+            put(routes::owner::shops::put_pay_qr).delete(routes::owner::shops::delete_pay_qr),
         )
         // Menu master data of one shop (M1-1a): menu items, option groups,
         // options and the per-channel delivery markup.
@@ -216,8 +214,8 @@ async fn fetch(
     _ctx: Context,
 ) -> Result<axum::http::Response<axum::body::Body>> {
     // Opt-in CORS (api/src/cors.rs) wraps the router. With the allowlist empty
-    // — or the request out of scope (no Origin, unlisted origin, /api/owner/*,
-    // /api/beam/webhook) — `decide` says Passthrough and the request flows to
+    // — or the request out of scope (no Origin, unlisted origin, /api/owner/*)
+    // — `decide` says Passthrough and the request flows to
     // the router exactly as before, headers and OPTIONS handling included.
     let allowlist =
         cors::parse_allowlist(env.var(cors::ENV_VAR).ok().map(|v| v.to_string()).as_deref());
@@ -236,8 +234,8 @@ async fn fetch(
     );
 
     // Minimum-version gate (api/src/routes/app_update.rs): every /api/* request
-    // except the update flow itself, health, the Beam webhook, owner and
-    // slip-agent routes. Below the manifest's minSupported the caller gets a
+    // except the update flow itself, health, owner and slip-agent routes.
+    // Below the manifest's minSupported the caller gets a
     // 426 with X-App-Latest instead of the handler; an unreadable/missing/
     // invalid manifest fails open (no gate). The gate runs before the router,
     // so it is deliberately pre-auth: an outdated app must be able to learn
@@ -299,15 +297,6 @@ async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     }
     if let Err(e) = loyalty::sweep_if_due(&env).await {
         console_error!("loyalty sweep failed: {e:?}");
-    }
-    // Unpaid / abandoned PromptPay QR payments -> 'expired' (Beam sends no expiry event).
-    // (every 5th minute: the QR deadline is only checked to the minute anyway)
-    if routes::promptpay::expire_due(util::now_ms()) {
-        match routes::promptpay::expire_stale(&env).await {
-            Ok(n) if n > 0 => console_log!("expired {n} stale QR payment(s)"),
-            Ok(_) => {}
-            Err(e) => console_error!("QR expiry sweep failed: {e:?}"),
-        }
     }
     // Third, isolated job: its errors are only logged here and inside it —
     // a monitor problem can never take the sweeps down with it.

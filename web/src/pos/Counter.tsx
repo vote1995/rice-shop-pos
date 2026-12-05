@@ -22,8 +22,7 @@ import { applicableGroups, bahtToSatang, fmtBaht, priceLine, validateLine } from
 import type { Channel, GroupWithOptions } from './pricing'
 import { POINT_STEP, fmtPoints, maxRedeemable, pointsEarned } from './points'
 import StockCount from './StockCount'
-import BeamQr from './BeamQr'
-import { announcePaid } from './announce'
+import StaticQr from './StaticQr'
 import {
   markRefreshFailed,
   markRefreshOk,
@@ -1306,7 +1305,7 @@ export default function Counter({
 
   async function payOrder(
     o: Order,
-    method: 'cash' | 'delivery_app',
+    method: 'cash' | 'delivery_app' | 'promptpay',
     paymentId: string,
     cashReceived?: number,
   ) {
@@ -1558,18 +1557,14 @@ export default function Counter({
           busy={busy}
           quickTypeOf={quickTypeOf}
           result={payResult}
-          qrAvailable={menu?.beam_qr !== false}
+          payQr={menu?.pay_qr ?? null}
           onClose={() => {
             setPayFor(null)
             setPayResult(null)
           }}
           onCash={(paymentId, satang) => void payOrder(payFor, 'cash', paymentId, satang)}
           onApp={(paymentId) => void payOrder(payFor, 'delivery_app', paymentId)}
-          onQrPaid={(r) => {
-            announcePaid(r.payment.id, r.payment.amount, r.order.queue_number)
-            setPayResult(r)
-            void loadOrders()
-          }}
+          onQr={(paymentId) => void payOrder(payFor, 'promptpay', paymentId)}
           onOrderChanged={applyOrderUpdate}
           onSessionExpired={() => expiredRef.current()}
           onRevoked={() => revokedRef.current()}
@@ -2502,26 +2497,27 @@ function PaySheet({
   order,
   busy,
   result,
-  qrAvailable,
+  payQr,
   quickTypeOf,
   onClose,
   onCash,
   onApp,
-  onQrPaid,
+  onQr,
   onOrderChanged,
   onSessionExpired,
   onRevoked,
 }: {
   order: Order
   busy: boolean
-  /** false = this shop has no Beam credentials: cash only, no QR tab. */
-  qrAvailable: boolean
+  /** The shop's static Thai QR payload; null = no QR set: cash only, no QR tab. */
+  payQr: string | null
   quickTypeOf: Record<string, string>
   result: PayResult | null
   onClose: () => void
   onCash: (paymentId: string, cashSatang: number) => void
   onApp: (paymentId: string) => void
-  onQrPaid: (r: PayResult) => void
+  /** "ยืนยัน" on the static QR panel: pay this bill as promptpay (manual). */
+  onQr: (paymentId: string) => void
   /** The member step's PUT /member returns the UPDATED order; Counter swaps
    *  this sheet's order (and the queue row) for it, so every total follows. */
   onOrderChanged?: (order: Order) => void
@@ -2532,9 +2528,6 @@ function PaySheet({
   const [paymentId] = useState(() => crypto.randomUUID())
   const [other, setOther] = useState('')
   const [mode, setMode] = useState<'cash' | 'qr'>('cash')
-  /** Once shown, the QR stays mounted (hidden under cash): flipping back must
-   *  show the SAME charge, never create a second one. */
-  const [qrOpened, setQrOpened] = useState(false)
   // ---- member step (สมาชิก) ----
   /** 'member' = the phone/points step, 'pay' = the payment screen. */
   const [step, setStep] = useState<'member' | 'pay'>(() =>
@@ -2639,7 +2632,8 @@ function PaySheet({
       setStep('pay')
     } catch (e) {
       if (sessionGone(e)) return
-      // a pending PromptPay charge is for a FIXED amount: no member edits
+      // the server still refuses member edits while a QR payment is pending
+      // ('qr_pending') — the same guard Beam needed, kept server-side
       setMemberErr(
         errorCode(e) === 'qr_pending'
           ? 'มี QR ค้างอยู่ แก้สมาชิกไม่ได้'
@@ -2876,32 +2870,28 @@ function PaySheet({
                   }`
                 : 'ไม่มีสมาชิก'}
             </span>
-            {qrOpened ? (
-              <span className="muted small">มี QR ค้างอยู่ แก้สมาชิกไม่ได้</span>
-            ) : (
-              <button
-                type="button"
-                className="pay-member-edit"
-                disabled={busy}
-                onClick={() => {
-                  setLookupErr('')
-                  setMemberErr('')
-                  setStep('member')
-                }}
-              >
-                {order.customer_id ? 'แก้ไข' : 'ใส่เบอร์'}
-              </button>
-            )}
+            <button
+              type="button"
+              className="pay-member-edit"
+              disabled={busy}
+              onClick={() => {
+                setLookupErr('')
+                setMemberErr('')
+                setStep('member')
+              }}
+            >
+              {order.customer_id ? 'แก้ไข' : 'ใส่เบอร์'}
+            </button>
           </div>
         ) : null}
 
-        {counter && !qrAvailable && !zeroTotal ? (
+        {counter && payQr === null && !zeroTotal ? (
           <p className="muted" style={{ margin: '4px 0' }}>
-            ร้านนี้ไม่มี Beam QR — รับเงินสดเท่านั้น
+            ร้านนี้ยังไม่ได้ตั้ง QR รับเงิน — รับเงินสดเท่านั้น
           </p>
         ) : null}
 
-        {counter && qrAvailable && !zeroTotal ? (
+        {counter && payQr !== null && !zeroTotal ? (
           <div className="pos-seg pos-pay-seg" role="group" aria-label="วิธีชำระเงิน">
             <button
               type="button"
@@ -2915,37 +2905,21 @@ function PaySheet({
               type="button"
               className={mode === 'qr' ? 'on' : ''}
               aria-pressed={mode === 'qr'}
-              onClick={() => {
-                setMode('qr')
-                setQrOpened(true)
-              }}
+              onClick={() => setMode('qr')}
             >
               QR พร้อมเพย์
             </button>
           </div>
         ) : null}
 
-        {counter && qrAvailable && qrOpened && !zeroTotal ? (
-          <div hidden={mode !== 'qr'}>
-          <BeamQr
-            order={order}
-            onPaid={(r) =>
-              onQrPaid({
-                order: r.order,
-                payment: {
-                  id: r.payment.id,
-                  method: 'promptpay',
-                  amount: r.payment.amount,
-                  cash_received: null,
-                  cash_change: null,
-                  status: r.payment.status,
-                },
-              })
-            }
-            onSessionExpired={onSessionExpired}
-            onRevoked={onRevoked}
+        {counter && payQr !== null && mode === 'qr' && !zeroTotal ? (
+          <StaticQr
+            payload={payQr}
+            amount={order.total_amount}
+            queueNumber={order.queue_number}
+            busy={busy}
+            onConfirm={() => onQr(paymentId)}
           />
-          </div>
         ) : null}
 
         {counter && zeroTotal ? (

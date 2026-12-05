@@ -9,9 +9,8 @@
 //!   never `Access-Control-Allow-Credentials` (auth is header-based —
 //!   `X-Device-Token` / `Authorization: Bearer` — there are no cookies).
 //! - **Scoped to `/api/*` except `/api/owner/*`** (owner routes sit behind
-//!   Cloudflare Access cookies and must stay same-origin) **and
-//!   `/api/beam/webhook`** (server-to-server). Excluded paths never get CORS
-//!   headers and never get a preflight answer.
+//!   Cloudflare Access cookies and must stay same-origin). Excluded paths
+//!   never get CORS headers and never get a preflight answer.
 //!
 //! The fetch entrypoint in `lib.rs` reads the allowlist, calls the pure
 //! [`decide`] on `(origin, path, allowlist)` (+ the two facts that mark a real
@@ -56,10 +55,10 @@ pub fn parse_allowlist(raw: Option<&str>) -> Vec<String> {
 }
 
 /// May this request path be served cross-origin? `/api/*` minus the owner
-/// console (`/api/owner/*`, Cloudflare Access cookies) and the Beam webhook.
+/// console (`/api/owner/*`, Cloudflare Access cookies).
 pub fn path_in_scope(path: &str) -> bool {
     match path.strip_prefix("/api/") {
-        Some(rest) => !(rest == "beam/webhook" || rest == "owner" || rest.starts_with("owner/")),
+        Some(rest) => !(rest == "owner" || rest.starts_with("owner/")),
         None => false,
     }
 }
@@ -274,39 +273,17 @@ mod tests {
     }
 
     #[test]
-    fn beam_webhook_is_never_in_scope() {
+    fn paths_outside_the_api_are_never_in_scope() {
         let list = allowlist(&["https://localhost"]);
-        assert_eq!(
-            decide(
-                Some("https://localhost"),
-                &Method::POST,
-                false,
-                "/api/beam/webhook",
-                &list
-            ),
-            Decision::Passthrough
-        );
-        assert_eq!(
-            decide(
-                Some("https://localhost"),
-                &Method::OPTIONS,
-                true,
-                "/api/beam/webhook",
-                &list
-            ),
-            Decision::Passthrough
-        );
-        // Paths outside /api/ (SPA assets) are out of scope as well.
-        assert_eq!(
-            decide(
-                Some("https://localhost"),
-                &Method::GET,
-                false,
-                "/owner",
-                &list
-            ),
-            Decision::Passthrough
-        );
+        // Paths outside /api/ (SPA assets) are out of scope, so they are
+        // never served cross-origin either.
+        for path in ["/", "/assets/app.js", "/owner"] {
+            assert_eq!(
+                decide(Some("https://localhost"), &Method::GET, false, path, &list),
+                Decision::Passthrough,
+                "GET {path}"
+            );
+        }
     }
 
     #[test]

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import PayAnnouncer from './PayAnnouncer'
 import {
   api,
   clearDevice,
@@ -577,7 +576,6 @@ export default function PosApp() {
             </span>
           </span>
           <span className="bar-actions">
-            <PayAnnouncer />
             <TopBarMenu
               themeChoice={theme.choice}
               themeResolved={theme.resolved}

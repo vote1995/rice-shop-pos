@@ -463,6 +463,31 @@ export interface OwnerMe {
 export interface Shop {
   id: string
   name: string
+  /** the shop's static Thai QR (EMVCo) payload, null when none is saved */
+  pay_qr_payload?: string | null
+  /** unix ms of the last pay-qr save, null when none is saved */
+  pay_qr_updated_at?: number | null
+}
+
+// ---- owner pay QR: the static Thai QR of the shop's own account ----
+
+/** PUT /api/owner/shops/{id}/pay-qr response: the QR the shop now shows. */
+export interface ShopPayQr {
+  shop_id: string
+  pay_qr_payload: string
+  /** the account name the payload pays into — show it so the owner can check it */
+  account_name: string | null
+  pay_qr_updated_at: number
+}
+
+/** PUT /api/owner/shops/{id}/pay-qr — save/replace the shop's static Thai QR (400 bad_pay_qr). */
+export function setShopPayQr(shopId: string, payload: string): Promise<ShopPayQr> {
+  return api<ShopPayQr>('PUT', `/api/owner/shops/${encodeURIComponent(shopId)}/pay-qr`, { payload })
+}
+
+/** DELETE /api/owner/shops/{id}/pay-qr → 204: no QR, the counter is cash only again. */
+export async function deleteShopPayQr(shopId: string): Promise<void> {
+  await api<void>('DELETE', `/api/owner/shops/${encodeURIComponent(shopId)}/pay-qr`)
 }
 
 export interface OwnerDevice {
@@ -570,8 +595,9 @@ export interface MenuData {
   option_groups: OptionGroup[]
   options: MenuOption[]
   channel_markup: ChannelMarkup
-  /** Staff menu only: false when this shop has no Beam credentials (no QR). */
-  beam_qr?: boolean
+  /** Staff menu only: the shop's static Thai QR (EMVCo) payload. null = the
+   *  shop has no QR set, so the counter can only take cash. */
+  pay_qr?: string | null
 }
 
 // ---- owner stock (M1-6c): ingredients + per-plate recipe uses ----
@@ -625,8 +651,13 @@ export type OrderStatus = 'preparing' | 'served' | 'paid' | 'cancelled'
 
 export type PaymentMethod = 'cash' | 'delivery_app' | 'promptpay'
 
-/** payments.status: a Beam PromptPay charge is 'pending' before it lands. */
-export type PaymentStatus = 'succeeded' | 'refunded' | 'pending' | 'expired'
+/**
+ * payments.status: 'manual' = a static QR payment the staff confirmed by hand
+ * (no gateway behind it — the money went straight into the shop's account).
+ * 'pending'/'expired' are Beam-era charges that never landed and only survive
+ * on old bills.
+ */
+export type PaymentStatus = 'succeeded' | 'refunded' | 'pending' | 'expired' | 'manual'
 
 /** The frozen option snapshot of one bill line (order_items.options_json). */
 export interface OrderOptionSnapshot {

@@ -499,9 +499,9 @@ pub async fn cancel(
     Ok(Json(order))
 }
 
-/// Mark a succeeded payment refunded (3.28, owner only): status 'refunded',
+/// Mark a succeeded (or staff-confirmed static-QR 'manual') payment refunded (3.28, owner only): status 'refunded',
 /// the reason, who refunded it, when and how much (null in the body = the
-/// whole payment). One conditional UPDATE on `status = 'succeeded'`, so two
+/// whole payment). One conditional UPDATE on `status IN ('succeeded', 'manual')`, so two
 /// taps can never refund twice and a payment that never succeeded (pending /
 /// expired) is refused with 409. The ORDER row is deliberately not touched:
 /// it stays 'paid' and the reports subtract refund_amount - which is also why
@@ -529,7 +529,7 @@ pub async fn refund(
             "UPDATE payments
              SET status = 'refunded', refund_reason = ?1, refunded_by = ?2,
                  refunded_at = ?3, refund_amount = ?4, updated_at = ?3
-             WHERE id = ?5 AND status = 'succeeded'",
+             WHERE id = ?5 AND status IN ('succeeded', 'manual')",
         )
         .bind(&[
             txt(&reason),

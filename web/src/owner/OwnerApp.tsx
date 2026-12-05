@@ -8,6 +8,7 @@ import SlipsPanel from './SlipsPanel'
 import OrdersPanel from './OrdersPanel'
 import ReportPanel from './ReportPanel'
 import MembersPanel from './MembersPanel'
+import PayQrEditor from './PayQrEditor'
 import { Shell, useOwnerTheme } from './Shell'
 import type { OwnerPage } from './Shell'
 import { OwnerShopProvider, useOwnerShop } from './shopContext'
@@ -252,6 +253,7 @@ function ShopsPanel() {
           <div className="item ok-item" key={s.id}>
             <strong>{s.name}</strong>
             <p className="muted small">{s.id}</p>
+            <PayQrEditor shop={s} onSaved={reload} />
           </div>
         ))}
       </div>

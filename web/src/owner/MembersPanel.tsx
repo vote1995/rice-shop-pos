@@ -2,7 +2,7 @@
 //!
 //! Two jobs:
 //!  1. the JOIN QR: `${location.origin}/join/${shop_id}` rendered as an SVG
-//!     (same qrcode-generator approach as the staff BeamQr; that component is
+//!     (same qrcode-generator approach as the staff StaticQr; that component is
 //!     not exported and belongs to the POS, so a small copy lives here) plus
 //!     the copyable link — the owner prints it and puts it at the counter.
 //!  2. the member list of the SELECTED shop (useOwnerShop): search box
