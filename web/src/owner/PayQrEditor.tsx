@@ -60,7 +60,11 @@ export default function PayQrEditor({ shop, onSaved }: { shop: Shop; onSaved: ()
       const qr = await setShopPayQr(shop.id, payload)
       setText('')
       setAskDelete(false)
-      setMsg(`บันทึกแล้ว · บัญชี ${qr.account_name}`)
+      setMsg(
+        qr.account_name
+          ? `บันทึกแล้ว · บัญชี ${qr.account_name}`
+          : 'บันทึกแล้ว · QR นี้ไม่มีชื่อบัญชี — สแกนทดสอบให้แน่ใจว่าเงินเข้าบัญชีร้าน',
+      )
       onSaved()
     } catch (e) {
       if (e instanceof ApiError && e.code === 'bad_pay_qr') setErr(`QR นี้ใช้ไม่ได้: ${e.message}`)

@@ -34,6 +34,11 @@ pub fn validate(payload: &str) -> Result<ThaiQrInfo, String> {
     }
 
     let fields = parse_tlv(payload)?;
+    for (i, &(id, _)) in fields.iter().enumerate() {
+        if fields[..i].iter().any(|&(prev, _)| prev == id) {
+            return Err(format!("duplicate tag {id}"));
+        }
+    }
 
     // Tag 63 must come last and hold exactly 4 hex digits; the checksum
     // covers everything before those digits, the "6304" itself included.
@@ -81,9 +86,13 @@ pub fn validate(payload: &str) -> Result<ThaiQrInfo, String> {
         Some(value) => Some(parse_tlv(value).map_err(|_| "tag 30 is not valid TLV".to_string())?),
         None => None,
     };
-    let name = match &sub_fields {
-        Some(subs) => find_tag(subs, "03").unwrap_or(""),
-        None => find_tag(&fields, "59").unwrap_or(""),
+    // Tag 59 (merchant name) wins when present; otherwise fall back to tag
+    // 30's Ref2 (sub-tag 03), which Krungthai ถุงเงิน fills with the account
+    // name but other banks may use for a reference number.
+    let name = match (find_tag(&fields, "59"), &sub_fields) {
+        (Some(n), _) => n,
+        (None, Some(subs)) => find_tag(subs, "03").unwrap_or(""),
+        (None, None) => "",
     };
     let name = name.trim();
     Ok(ThaiQrInfo {
@@ -207,5 +216,12 @@ mod tests {
     #[test]
     fn rejects_empty() {
         assert!(validate("").is_err());
+    }
+
+    #[test]
+    fn rejects_duplicate_tags_with_valid_crc() {
+        let body = A[..A.len() - 4].replace("5802TH", "5802TH5802US");
+        let err = validate(&with_crc(&body)).unwrap_err();
+        assert!(err.contains("duplicate"), "{}", err);
     }
 }

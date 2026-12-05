@@ -476,7 +476,7 @@ export interface ShopPayQr {
   shop_id: string
   pay_qr_payload: string
   /** the account name the payload pays into — show it so the owner can check it */
-  account_name: string
+  account_name: string | null
   pay_qr_updated_at: number
 }
 

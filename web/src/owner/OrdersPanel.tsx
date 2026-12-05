@@ -65,6 +65,7 @@ const METHOD_LABELS: Record<string, string> = {
 
 const PAYMENT_STATUS_LABELS: Record<string, string> = {
   succeeded: 'สำเร็จ',
+  manual: 'ยืนยันด้วยมือ (QR)',
   refunded: 'คืนเงินแล้ว',
   pending: 'รอชำระ',
   expired: 'หมดอายุ',
@@ -158,7 +159,7 @@ function isUnpaid(o: Order): boolean {
 
 /** A payment whose money is in the day's sales / can be refunded. */
 function countedPayment(p: Payment): boolean {
-  return p.status === 'succeeded' || p.status === 'refunded'
+  return p.status === 'succeeded' || p.status === 'manual' || p.status === 'refunded'
 }
 
 /** Net satang of one payment: its amount minus whatever was refunded. */
@@ -523,7 +524,7 @@ function OrderCard({
                   {fmtBangkokDateTime(p.refunded_at)}
                 </p>
               ) : null}
-              {p.status === 'succeeded' ? (
+              {p.status === 'succeeded' || p.status === 'manual' ? (
                 refundFor === p.id ? (
                   <RefundForm
                     payment={p}
