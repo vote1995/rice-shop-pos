@@ -145,6 +145,15 @@ pub async fn staff_menu(
         .await?
         .results::<MenuOption>()?;
 
+    // The shop's static pay QR (migration 0016): NULL when the owner has not
+    // set one, which is exactly what keeps the POS from offering the
+    // pay-by-QR path.
+    let pay_qr = db::db(env)?
+        .prepare("SELECT pay_qr_payload FROM shops WHERE id = ?1")
+        .bind(&[txt(&shop_id)])?
+        .first::<String>(Some("pay_qr_payload"))
+        .await?;
+
     let body = json!({
         "items": items,
         "option_groups": option_groups,
@@ -152,6 +161,7 @@ pub async fn staff_menu(
         "channel_markup": channel_markup,
         // false: this shop has no Beam credentials, the POS hides the QR option
         "beam_qr": crate::routes::promptpay::qr_available(env, &shop_id).await,
+        "pay_qr": pay_qr,
     });
     // Serialize once and send those exact bytes, so the ETag can never lie
     // about the body it was computed from (the bytes are the `Json` body this

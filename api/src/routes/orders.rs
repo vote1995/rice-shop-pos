@@ -167,8 +167,8 @@ pub struct CancelBody {
 pub struct PayBody {
     /// Client UUID (idempotent retries, 3.70).
     pub payment_id: String,
-    /// "cash" | "delivery_app" - must match the order's channel (see
-    /// [`validate_payment_method`]).
+    /// "cash" | "promptpay" | "delivery_app" - must match the order's channel
+    /// (see [`validate_payment_method`]).
     pub method: String,
     /// Satang handed over the counter; cash only, absent otherwise.
     pub cash_received: Option<i64>,
@@ -863,19 +863,20 @@ pub(crate) fn clean_cancel_reason(raw: &str) -> Result<String, ApiError> {
 }
 
 /// The payment method `POST /orders/{id}/pay` may close a bill with (3.23,
-/// 4.2): counter bills take cash here (PromptPay goes through a Beam QR charge,
-/// `POST /orders/{id}/promptpay`, closed by Beam - never by hand), delivery
-/// bills are settled by the delivery app.
+/// 4.2): counter bills take cash here, or "promptpay" — the shop's static
+/// Thai QR (ถุงเงิน, migration 0016) shown to the customer and confirmed by
+/// the staff by hand, i.e. the money arrives outside our stack — while
+/// delivery bills are settled by the delivery app.
 fn validate_payment_method(channel: &str, method: &str) -> Result<(), ApiError> {
     let ok = if channel == "counter" {
-        method == "cash"
+        matches!(method, "cash" | "promptpay")
     } else {
         method == "delivery_app"
     };
     if ok {
         Ok(())
     } else {
-        let expected = if channel == "counter" { "cash (PromptPay: use the QR)" } else { "delivery_app" };
+        let expected = if channel == "counter" { "cash or promptpay" } else { "delivery_app" };
         Err(ApiError::BadRequest(format!(
             "a {channel} order is paid with {expected}, not '{method}'"
         )))
@@ -1387,10 +1388,37 @@ pub async fn pay(
         return Err(ApiError::Conflict(format!("order is {}", order.status)));
     }
     validate_payment_method(&order.channel, &body.method)?;
+    // PromptPay here means the shop's STATIC Thai QR (migration 0016): the POS
+    // shows it, the customer transfers, the staff confirms by hand. A shop
+    // that never set (or cleared) one has nothing to show, so the POS cannot
+    // offer that path.
+    if body.method == "promptpay" {
+        let pay_qr = db::db(env)?
+            .prepare("SELECT pay_qr_payload FROM shops WHERE id = ?1")
+            .bind(&[txt(&shop_id)])?
+            .first::<String>(Some("pay_qr_payload"))
+            .await?;
+        if pay_qr.is_none() {
+            return Err(ApiError::coded(
+                StatusCode::CONFLICT,
+                "no_pay_qr",
+                "this shop has no pay QR",
+            ));
+        }
+    }
     let amount = order.total_amount;
     let (cash_received, cash_change) = cash_fields(&body.method, amount, body.cash_received)?;
 
     let now = now_ms();
+    // The confirmation columns of the payments row: cash and delivery-app
+    // bills are settled the moment they are keyed (money in hand / by the
+    // app), while a static-QR PromptPay bill is only confirmed by the staff
+    // seeing the transfer - so it starts 'manual' (schema 0001, 3.85).
+    let (status, confirmed_by, confirmed_at) = if body.method == "promptpay" {
+        ("manual", Some("manual"), Some(now))
+    } else {
+        ("succeeded", None, None)
+    };
     // `loyalty::settle_statements` sees the bill as already paid (they run
     // after the UPDATE below inside the SAME batch) and are a no-op for a bill
     // without a member, so a plain cash bill keeps exactly its old behaviour.
@@ -1401,9 +1429,9 @@ pub async fn pay(
                        (id, shop_id, order_id, method, amount, cash_received, cash_change,
                         status, confirmed_by, confirmed_at, created_by, created_at, updated_at)
                  SELECT ?1, ?3, ?2, ?4, total_amount, ?5, ?6,
-                        'succeeded',
-                        NULL,
-                        NULL,
+                        ?10,
+                        ?11,
+                        ?12,
                         ?7, ?8, ?8
                  FROM orders
                  WHERE id = ?2 AND shop_id = ?3 AND status IN ('preparing', 'served')
@@ -1419,6 +1447,9 @@ pub async fn pay(
                 txt(&staff.user_id),
                 int(now),
                 int(amount),
+                txt(status),
+                opt_txt(confirmed_by),
+                opt_int(confirmed_at),
             ])?,
         db::db(env)?
             .prepare(
@@ -1847,8 +1878,9 @@ mod tests {
     #[test]
     fn payment_method_follows_the_channel() {
         assert!(validate_payment_method("counter", "cash").is_ok());
+        // The static Thai QR: the counter staff confirms it by hand here.
+        assert!(validate_payment_method("counter", "promptpay").is_ok());
         assert!(bad(validate_payment_method("counter", "delivery_app")).contains("cash"));
-        assert!(bad(validate_payment_method("counter", "promptpay")).contains("QR"));
         assert!(bad(validate_payment_method("counter", "card")).contains("cash"));
         for channel in ["grab", "lineman", "foodpanda"] {
             assert!(validate_payment_method(channel, "delivery_app").is_ok());

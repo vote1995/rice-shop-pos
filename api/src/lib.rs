@@ -30,6 +30,7 @@ mod pricing;
 mod slips;
 mod routes;
 mod stock;
+mod thaiqr;
 mod util;
 
 /// Shared handler state. `Env` is cheap to clone (a handle to the Workers
@@ -123,6 +124,12 @@ pub fn router(env: Env) -> Router {
         .route(
             "/owner/shops",
             get(routes::owner::shops::list).post(routes::owner::shops::create),
+        )
+        // The shop's static Thai QR (migration 0016): set or clear the one
+        // payload the POS renders for PromptPay-by-hand payments.
+        .route(
+            "/owner/shops/{shop_id}/pay-qr",
+            put(routes::owner::shops::put_pay_qr).delete(routes::owner::shops::delete_pay_qr),
         )
         // Menu master data of one shop (M1-1a): menu items, option groups,
         // options and the per-channel delivery markup.

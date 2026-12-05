@@ -562,6 +562,16 @@ async fn dispatch_alert(env: &Env, text: &str) {
     }
 }
 
+/// Best-effort one-off message; never fails.
+///
+/// The one-line door from a request handler (outside the cron) into the same
+/// delivery path as the alerts: whatever `DISCORD_WEBHOOK_URL` says, logged
+/// or POSTed, and a failure of any step stays inside `dispatch_alert` — the
+/// caller's response is never affected.
+pub async fn notify(env: &Env, text: &str) {
+    dispatch_alert(env, text).await
+}
+
 // ---------------------------------------------------------------------------
 // Host unit tests (pure fns only — the D1/R2/fetch parts stay thin above)
 // ---------------------------------------------------------------------------
