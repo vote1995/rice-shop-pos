@@ -1620,7 +1620,7 @@ body:has(.pos[data-theme="dark"]) { background: #0f1012; }
 .pay-sum-row { display: flex; justify-content: space-between; font-size: 0.9rem; color: var(--muted); }
 .pay-sum-total { font-size: 1.05rem; font-weight: 800; color: var(--text); border-top: 1px solid var(--border); padding-top: 8px; }
 .pay-sheet .pos-qr { gap: 6px; }
-.pay-sheet .pos-qr-amount { font-size: 1.4rem; }
+.pay-sheet .pos-qr-amount { font-size: 2.25rem; }
 .bl-line-type { font-weight: 500; color: var(--muted); font-size: 0.85rem; }
 
 /* ==========================================================================
