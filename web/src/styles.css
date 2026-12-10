@@ -1227,7 +1227,7 @@ body:has(.pos[data-theme="dark"]) { background: #0f1012; }
 }
 .pos .pos-order-total { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .pos .pos-order-total .val {
-  font-size: 1.65rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1;
+  font-size: 2.25rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 .pos .pos-order-actions { display: flex; flex-direction: column; gap: 8px; }
